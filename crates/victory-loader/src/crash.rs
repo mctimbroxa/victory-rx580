@@ -514,6 +514,22 @@ unsafe fn instruction_bytes(at: usize) -> String {
     hex.join(" ")
 }
 
+/// The code bytes before `at` and from it on, those of its page, for the
+/// report of a fault in code: the instruction that faulted, and a little
+/// of what led to it.
+///
+/// # Safety
+/// `at`'s page is readable.
+unsafe fn code_around(at: usize) -> String {
+    let before = (at & 0xfff).min(24);
+    let after = (0x1000 - (at & 0xfff)).min(16);
+    // SAFETY: the bytes lie inside `at`'s page, which the caller says is
+    // readable.
+    let bytes = unsafe { std::slice::from_raw_parts((at - before) as *const u8, before + after) };
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ");
+    format!("{} | {}", hex(&bytes[..before]), hex(&bytes[before..]))
+}
+
 /// MSVC's code for a C++ `throw`, and its magic first parameter.
 const CPP_EXCEPTION: i32 = 0xE06D_7363_u32 as i32;
 const CPP_MAGIC: usize = 0x1993_0520;
@@ -616,6 +632,10 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         context.R14,
         context.R15
     ));
+    if code == EXCEPTION_ACCESS_VIOLATION && p[0] != 8 {
+        // SAFETY: the instruction was fetched from this page, so it is readable.
+        line(format!("  code before | at the fault: {}", unsafe { code_around(at) }));
+    }
     for (i, pc) in unwind(*context).into_iter().enumerate() {
         line(format!("  #{i:<2} {}", locate(pc as usize)));
     }
