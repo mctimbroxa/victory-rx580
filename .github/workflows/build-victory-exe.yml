@@ -28,6 +28,8 @@ jobs:
 
       - name: Build victory.exe
         shell: pwsh
+        env:
+          RUSTFLAGS: "-C target-cpu=ivybridge"
         run: cargo build --release -p victory
 
       - name: Hash
