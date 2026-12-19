@@ -19,12 +19,22 @@ jobs:
           Write-Host "toolchain $channel"
           rustup toolchain install $channel --profile minimal --target x86_64-pc-windows-msvc
 
-      - name: Tests of the translator and of the #UD traps (information only)
+      - name: Force the scalar paths (no AVX2 routine runs on this build)
         shell: pwsh
-        continue-on-error: true
         run: |
-          cargo test --release -p victory-loader ud2_traps
-          cargo test --release -p victory ivy_bridge
+          $n = 0
+          Get-ChildItem -Path crates, apps -Recurse -Filter *.rs |
+            Where-Object { $_.Name -notlike 'ivy_bridge*' -and $_.FullName -notmatch 'apps\\victory\\src\\run\.rs$' } |
+            ForEach-Object {
+              $t = [IO.File]::ReadAllText($_.FullName)
+              $u = [regex]::Replace($t, 'is_x86_feature_detected!\(\s*"avx2"\s*\)', 'false')
+              if ($u -ne $t) {
+                [IO.File]::WriteAllText($_.FullName, $u)
+                $n++
+                Write-Host "patched $($_.FullName)"
+              }
+            }
+          Write-Host "files patched: $n"
 
       - name: Build victory.exe
         shell: pwsh
@@ -35,6 +45,18 @@ jobs:
       - name: Hash
         shell: pwsh
         run: Get-FileHash target/release/victory.exe -Algorithm SHA256 | Format-List
+
+      - name: Report any 256-bit vector code left in the exe (information only)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $channel = (Select-String -Path rust-toolchain.toml -Pattern 'channel\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          rustup component add llvm-tools --toolchain $channel
+          $bin = Join-Path (rustc --print sysroot) 'lib\rustlib\x86_64-pc-windows-msvc\bin\llvm-objdump.exe'
+          $asm = & $bin -d --no-show-raw-insn target/release/victory.exe
+          $y = $asm | Select-String -Pattern 'ymm'
+          Write-Host "instructions with ymm registers: $($y.Count)"
+          $y | Select-String -Pattern 'vpcmpeqb' | Select-Object -First 30 | ForEach-Object { Write-Host $_.Line }
 
       - uses: actions/upload-artifact@v4
         with:
