@@ -574,6 +574,16 @@ fn writable_to(va: usize, end: usize) -> Option<usize> {
 /// `ctx` is the faulting thread's context, from the exception being dispatched.
 pub(crate) unsafe fn emulate(ctx: &mut CONTEXT) -> i32 {
     let rip = ctx.Rip as usize;
+    // A `ud2` the Ivy Bridge translator put over a short instruction it rewrote
+    // (`ud2_traps`): emulated here, and only when the translator planted any.
+    if crate::ud2_traps::has_traps() && readable(rip, 2) {
+        // SAFETY: two bytes at `rip` are readable.
+        let op = unsafe { std::slice::from_raw_parts(rip as *const u8, 2) };
+        // SAFETY: `ctx` is the faulting thread's context, from the exception being dispatched.
+        if op == [0x0F, 0x0B] && unsafe { crate::ud2_traps::emulate(ctx) } {
+            return CONTINUE_EXECUTION;
+        }
+    }
     // The same few instructions fault again and again: their bytes are asked about once.
     let known = if remembers() { CODE.with(Cell::get) } else { [(0, 0); 8] };
     let n = match known.iter().find(|&&(at, n)| at == rip && n > 0) {

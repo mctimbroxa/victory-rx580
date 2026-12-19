@@ -31,12 +31,21 @@ fn check_cpu_features_with(has_avx2: bool, skip_env: Option<&str>) -> Result<()>
     );
 }
 
+/// A CPU with AVX but not AVX2 (Ivy Bridge): `ivy_bridge` rewrites the title's AVX2, FMA, BMI and
+/// LZCNT instructions into AVX1, SSE4.2, POPCNT and F16C code when the image loads, so the title
+/// can run. A CPU lacking any of those (Sandy Bridge has no F16C) cannot.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn ivy_bridge_can_translate() -> bool {
+    use std::arch::is_x86_feature_detected as has;
+    has!("avx") && has!("sse4.2") && has!("popcnt") && has!("f16c") && has!("aes") && has!("pclmulqdq")
+}
+
 /// Pre-flight check before executing title code: Xbox Series binaries are
-/// compiled for Zen 2 and require AVX2.
+/// compiled for Zen 2 and require AVX2, or a CPU `ivy_bridge` can translate for.
 #[cfg(windows)]
 fn check_cpu_features() -> Result<()> {
     #[cfg(target_arch = "x86_64")]
-    let has_avx2 = std::arch::is_x86_feature_detected!("avx2");
+    let has_avx2 = std::arch::is_x86_feature_detected!("avx2") || ivy_bridge_can_translate();
     #[cfg(not(target_arch = "x86_64"))]
     let has_avx2 = true;
     let skip = std::env::var(SKIP_CPU_CHECK_ENV).ok();
@@ -351,6 +360,16 @@ pub fn run(
     victory_hle::runtime::use_console_timers();
     // SAFETY: the title image is mapped and bound, and no title thread runs yet.
     unsafe { victory_hle::mousehook::install(image.base()) };
+    // A CPU without AVX2 / FMA / BMI / LZCNT (Sandy, Ivy Bridge): rewrite those instructions in
+    // the executable and every title DLL, now that every other hook is placed and before any
+    // title thread runs. Does nothing on a CPU that has them all.
+    // SAFETY: the title images are mapped and bound, all hooks are placed, no title thread runs.
+    unsafe {
+        crate::ivy_bridge::install_image(&exe_name, &image)?;
+        for (name, dll) in &dlls {
+            crate::ivy_bridge::install_image(name, dll)?;
+        }
+    }
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
     let late = LateDlls {
@@ -650,6 +669,8 @@ impl LateDlls {
                     );
                     show(name, dll.bind_imports(&resolver, self.policy)?);
                     set_image_path(dll.base(), &self.title_dir.join(name));
+                    // SAFETY: newly mapped and bound, not yet attached (`DllMain`).
+                    unsafe { crate::ivy_bridge::install_image(name, dll)? };
                 }
                 // Visible before their `DllMain`s run, which may load more.
                 mapped.extend(new.iter().cloned());
@@ -780,8 +801,9 @@ mod tests {
     fn cpu_feature_check_matches_host() {
         let skip = std::env::var(super::SKIP_CPU_CHECK_ENV).ok();
         #[cfg(target_arch = "x86_64")]
-        let expected_ok =
-            std::arch::is_x86_feature_detected!("avx2") || skip.as_deref() == Some("1");
+        let expected_ok = std::arch::is_x86_feature_detected!("avx2")
+            || super::ivy_bridge_can_translate()
+            || skip.as_deref() == Some("1");
         #[cfg(not(target_arch = "x86_64"))]
         let expected_ok = true;
         assert_eq!(super::check_cpu_features().is_ok(), expected_ok);

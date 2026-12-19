@@ -7,6 +7,10 @@ mod agility;
 mod audio_mix;
 mod census;
 mod inspect;
+#[cfg(windows)]
+mod ivy_bridge;
+#[cfg(windows)]
+mod ivy_bridge_rewriter;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod replay;
 mod run;
