@@ -27,7 +27,7 @@ jobs:
             Where-Object { $_.Name -notlike 'ivy_bridge*' -and $_.FullName -notmatch 'apps\\victory\\src\\run\.rs$' } |
             ForEach-Object {
               $t = [IO.File]::ReadAllText($_.FullName)
-              $u = [regex]::Replace($t, 'is_x86_feature_detected!\(\s*"avx2"\s*\)', 'false')
+              $u = [regex]::Replace($t, '(?:std::(?:arch::)?)?is_x86_feature_detected!\(\s*"avx2"\s*\)', 'false')
               if ($u -ne $t) {
                 [IO.File]::WriteAllText($_.FullName, $u)
                 $n++
