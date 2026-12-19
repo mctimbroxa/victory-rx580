@@ -1,0 +1,41 @@
+name: build-victory-exe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-victory-exe.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain pinned by the repository
+        shell: pwsh
+        run: |
+          $channel = (Select-String -Path rust-toolchain.toml -Pattern 'channel\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          Write-Host "toolchain $channel"
+          rustup toolchain install $channel --profile minimal --target x86_64-pc-windows-msvc
+
+      - name: Tests of the translator and of the #UD traps (information only)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          cargo test --release -p victory-loader ud2_traps
+          cargo test --release -p victory ivy_bridge
+
+      - name: Build victory.exe
+        shell: pwsh
+        run: cargo build --release -p victory
+
+      - name: Hash
+        shell: pwsh
+        run: Get-FileHash target/release/victory.exe -Algorithm SHA256 | Format-List
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: victory-exe-ivybridge
+          path: target/release/victory.exe
+          if-no-files-found: error
