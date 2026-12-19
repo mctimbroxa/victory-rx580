@@ -173,6 +173,166 @@ std::arch::global_asm!(
     "ret",
 );
 
+// The same three routines for a processor with AVX but not AVX2 (Ivy Bridge,
+// Sandy Bridge): 16 bytes at a time, the 128-bit forms of AVX (`vpcmpeqb`,
+// `vpblendvb` ... on xmm), and `vmaskmovps` for the masked stores (it moves
+// dwords as `vpmaskmovd` does, and a dword it does not move does not fault).
+// Only xmm0-xmm5 are used (xmm6 and up are the caller's). Each has its own
+// `_at/_after/_failed` labels, which [`failing_exit`] knows.
+std::arch::global_asm!(
+    ".globl victory_safe_put_x",
+    ".globl victory_safe_put_x_at",
+    ".globl victory_safe_put_x_after",
+    ".globl victory_safe_put_x_failed",
+    // As victory_safe_put.
+    "victory_safe_put_x:",
+    "test r9, r9",
+    "jz 24f",
+    "vpcmpeqd xmm3, xmm3, xmm3",
+    "20:",
+    "vmovdqu xmm1, xmmword ptr [r8]",
+    "vpcmpeqd xmm2, xmm1, xmmword ptr [rdx]",
+    "vmovmskps eax, xmm2",
+    "cmp eax, 15",
+    "je 21f",
+    "vpxor xmm2, xmm2, xmm3",
+    "victory_safe_put_x_at:",
+    "vmaskmovps xmmword ptr [rcx], xmm2, xmm1",
+    "21:",
+    "vmovdqu xmm1, xmmword ptr [r8 + 16]",
+    "vpcmpeqd xmm2, xmm1, xmmword ptr [rdx + 16]",
+    "vmovmskps eax, xmm2",
+    "cmp eax, 15",
+    "je 22f",
+    "vpxor xmm2, xmm2, xmm3",
+    "vmaskmovps xmmword ptr [rcx + 16], xmm2, xmm1",
+    "victory_safe_put_x_after:",
+    "nop",
+    "22:",
+    "add rcx, 32",
+    "add rdx, 32",
+    "add r8, 32",
+    "dec r9",
+    "jnz 20b",
+    "24:",
+    "mov eax, 1",
+    "ret",
+    "victory_safe_put_x_failed:",
+    "xor eax, eax",
+    "ret",
+    ".globl victory_safe_merge_x",
+    ".globl victory_safe_merge_x_at",
+    ".globl victory_safe_merge_x_after",
+    ".globl victory_safe_merge_x_failed",
+    // As victory_safe_merge. The card's 32 bytes are read once (xmm0, xmm2)
+    // and what is merged and what the third takes are those registers.
+    "victory_safe_merge_x:",
+    "xor r10d, r10d",
+    "xor r11d, r11d",
+    "test r9, r9",
+    "jz 16f",
+    "10:",
+    "vmovdqu xmm0, xmmword ptr [rdx]",
+    "vpcmpeqb xmm1, xmm0, xmmword ptr [r8]",
+    "vmovdqu xmm2, xmmword ptr [rdx + 16]",
+    "vpcmpeqb xmm3, xmm2, xmmword ptr [r8 + 16]",
+    "vpand xmm4, xmm1, xmm3",
+    "vpmovmskb eax, xmm4",
+    "cmp eax, 65535",
+    "je 15f",
+    "victory_safe_merge_x_at:",
+    // The low 16 bytes.
+    "vmovdqu xmm4, xmmword ptr [rcx]",
+    "vpblendvb xmm5, xmm0, xmm4, xmm1",
+    "vpcmpeqd xmm4, xmm5, xmm4",
+    "vmovmskps eax, xmm4",
+    "xor eax, 15",
+    "jz 12f",
+    "cmp eax, 15",
+    "je 11f",
+    "vpcmpeqd xmm1, xmm1, xmm1",
+    "vpxor xmm4, xmm4, xmm1",
+    "vmaskmovps xmmword ptr [rcx], xmm4, xmm5",
+    "jmp 13f",
+    "11:",
+    "vmovdqu xmmword ptr [rcx], xmm5",
+    "13:",
+    "popcnt eax, eax",
+    "add r11, rax",
+    "12:",
+    // The high 16 bytes.
+    "vmovdqu xmm4, xmmword ptr [rcx + 16]",
+    "vpblendvb xmm5, xmm2, xmm4, xmm3",
+    "vpcmpeqd xmm4, xmm5, xmm4",
+    "vmovmskps eax, xmm4",
+    "xor eax, 15",
+    "jz 14f",
+    "cmp eax, 15",
+    "je 17f",
+    "vpcmpeqd xmm3, xmm3, xmm3",
+    "vpxor xmm4, xmm4, xmm3",
+    "vmaskmovps xmmword ptr [rcx + 16], xmm4, xmm5",
+    "jmp 18f",
+    "17:",
+    "vmovdqu xmmword ptr [rcx + 16], xmm5",
+    "victory_safe_merge_x_after:",
+    "18:",
+    "popcnt eax, eax",
+    "add r11, rax",
+    "14:",
+    "inc r10",
+    "vmovdqu xmmword ptr [r8], xmm0",
+    "vmovdqu xmmword ptr [r8 + 16], xmm2",
+    "15:",
+    "add rcx, 32",
+    "add rdx, 32",
+    "add r8, 32",
+    "dec r9",
+    "jnz 10b",
+    "16:",
+    "victory_safe_merge_x_failed:",
+    "mov rax, qword ptr [rsp + 40]",
+    "mov qword ptr [rax], r10",
+    "mov qword ptr [rax + 8], r11",
+    "mov rax, r9",
+    "ret",
+    ".globl victory_safe_changed_x",
+    ".globl victory_safe_changed_x_at",
+    ".globl victory_safe_changed_x_after",
+    ".globl victory_safe_changed_x_failed",
+    // As victory_safe_changed.
+    "victory_safe_changed_x:",
+    "xor r10d, r10d",
+    "test r8, r8",
+    "jz 33f",
+    "32:",
+    "victory_safe_changed_x_at:",
+    "vmovdqu xmm0, xmmword ptr [rcx]",
+    "vmovdqu xmm2, xmmword ptr [rcx + 16]",
+    "victory_safe_changed_x_after:",
+    "vpcmpeqb xmm1, xmm0, xmmword ptr [rdx]",
+    "vpcmpeqb xmm3, xmm2, xmmword ptr [rdx + 16]",
+    "vpand xmm4, xmm1, xmm3",
+    "vpmovmskb eax, xmm4",
+    "cmp eax, 65535",
+    "je 34f",
+    "vmovdqu xmmword ptr [rdx], xmm0",
+    "vmovdqu xmmword ptr [rdx + 16], xmm2",
+    "bts qword ptr [r9], r10",
+    "34:",
+    "add rcx, 32",
+    "add rdx, 32",
+    "inc r10",
+    "cmp r10, r8",
+    "jb 32b",
+    "33:",
+    "mov eax, 1",
+    "ret",
+    "victory_safe_changed_x_failed:",
+    "xor eax, eax",
+    "ret",
+);
+
 unsafe extern "system" {
     fn victory_safe_copy(dst: *mut u8, src: *const u8, len: usize) -> u32;
     fn victory_safe_copy_at();
@@ -190,6 +350,59 @@ unsafe extern "system" {
     fn victory_safe_changed_at();
     fn victory_safe_changed_after();
     fn victory_safe_changed_failed();
+    fn victory_safe_put_x(dst: *mut u8, was: *const u8, now: *const u8, blocks: usize) -> u32;
+    fn victory_safe_put_x_at();
+    fn victory_safe_put_x_after();
+    fn victory_safe_put_x_failed();
+    fn victory_safe_merge_x(title: *mut u8, now: *const u8, held: *mut u8, blocks: usize, counts: *mut [u64; 2]) -> usize;
+    fn victory_safe_merge_x_at();
+    fn victory_safe_merge_x_after();
+    fn victory_safe_merge_x_failed();
+    fn victory_safe_changed_x(title: *const u8, seen: *mut u8, records: usize, bits: *mut u64) -> u32;
+    fn victory_safe_changed_x_at();
+    fn victory_safe_changed_x_after();
+    fn victory_safe_changed_x_failed();
+}
+
+/// Whether the 256-bit routines may be used: the processor has AVX2 (and
+/// `VICTORY_SAFE_COPY_NARROW=1` does not ask for the 128-bit ones, which a
+/// processor with AVX only needs).
+fn wide() -> bool {
+    static WIDE: OnceLock<bool> = OnceLock::new();
+    *WIDE.get_or_init(|| {
+        is_x86_feature_detected!("avx2") && std::env::var_os("VICTORY_SAFE_COPY_NARROW").is_none_or(|v| v != "1")
+    })
+}
+
+/// # Safety
+/// As [`victory_safe_put`].
+unsafe fn put_blocks(dst: *mut u8, was: *const u8, now: *const u8, blocks: usize) -> u32 {
+    // SAFETY: the caller's.
+    unsafe {
+        if wide() { victory_safe_put(dst, was, now, blocks) } else { victory_safe_put_x(dst, was, now, blocks) }
+    }
+}
+
+/// # Safety
+/// As [`victory_safe_merge`].
+unsafe fn merge_blocks(title: *mut u8, now: *const u8, held: *mut u8, blocks: usize, counts: *mut [u64; 2]) -> usize {
+    // SAFETY: the caller's.
+    unsafe {
+        if wide() {
+            victory_safe_merge(title, now, held, blocks, counts)
+        } else {
+            victory_safe_merge_x(title, now, held, blocks, counts)
+        }
+    }
+}
+
+/// # Safety
+/// As [`victory_safe_changed`].
+unsafe fn changed_blocks(title: *const u8, seen: *mut u8, records: usize, bits: *mut u64) -> u32 {
+    // SAFETY: the caller's.
+    unsafe {
+        if wide() { victory_safe_changed(title, seen, records, bits) } else { victory_safe_changed_x(title, seen, records, bits) }
+    }
 }
 
 /// The records of 32 bytes at `title` (`records` of them) that differ from
@@ -206,7 +419,7 @@ pub(crate) unsafe fn changed(title: *const u8, seen: *mut u8, records: usize, bi
     assert!(bits.len() >= records.div_ceil(64));
     // SAFETY: a fault reading title memory leaves through the failing exit
     // ([`failing_exit`]); the rest is the caller's.
-    unsafe { victory_safe_changed(title, seen, records, bits.as_mut_ptr()) != 0 }
+    unsafe { changed_blocks(title, seen, records, bits.as_mut_ptr()) != 0 }
 }
 
 /// What [`merge`] did.
@@ -276,7 +489,7 @@ pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: u
             unsafe {
                 std::ptr::copy_nonoverlapping(now.add(at), new.as_mut_ptr().add(into), n);
                 std::ptr::copy_nonoverlapping(held.add(at), old.as_mut_ptr().add(into), n);
-                let stuck = victory_safe_merge(title.wrapping_add(at).wrapping_sub(into), new.as_ptr(), old.as_mut_ptr(), 1, &mut counts);
+                let stuck = merge_blocks(title.wrapping_add(at).wrapping_sub(into), new.as_ptr(), old.as_mut_ptr(), 1, &mut counts);
                 out.there &= stuck == 0;
                 let from = if stuck != 0 && take { new.as_ptr() } else { old.as_ptr() };
                 std::ptr::copy_nonoverlapping(from.add(into), held.add(at), n);
@@ -285,7 +498,7 @@ pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: u
         } else {
             let blocks = left / 32;
             // SAFETY: whole blocks of the stretch.
-            let stuck = unsafe { victory_safe_merge(title.add(at), now.add(at), held.add(at), blocks, &mut counts) };
+            let stuck = unsafe { merge_blocks(title.add(at), now.add(at), held.add(at), blocks, &mut counts) };
             if stuck != 0 {
                 out.there = false;
                 if take {
@@ -307,9 +520,12 @@ pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: u
 /// # Safety
 /// Both are `len` bytes that can be read; the card may be writing them.
 pub(crate) unsafe fn differ(a: *const u8, b: *const u8, len: usize) -> bool {
-    use std::arch::x86_64::{__m256i, _mm256_loadu_si256, _mm256_or_si256, _mm256_setzero_si256, _mm256_testz_si256, _mm256_xor_si256};
+    use std::arch::x86_64::{
+        __m128i, __m256i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128, _mm_setzero_si128, _mm_xor_si128,
+        _mm256_loadu_si256, _mm256_or_si256, _mm256_setzero_si256, _mm256_testz_si256, _mm256_xor_si256,
+    };
     /// # Safety
-    /// [`differ`]'s; the processor has AVX2 (as the code above assumes).
+    /// [`differ`]'s; the processor has AVX2.
     #[target_feature(enable = "avx2")]
     unsafe fn blocks(a: *const u8, b: *const u8, n: usize) -> bool {
         let mut at = 0;
@@ -329,12 +545,43 @@ pub(crate) unsafe fn differ(a: *const u8, b: *const u8, len: usize) -> bool {
         }
         false
     }
-    // SAFETY: the caller's.
-    if unsafe { blocks(a, b, len / 32) } {
-        return true;
+    /// The same in blocks of 16 bytes, for a processor without AVX2.
+    ///
+    /// # Safety
+    /// [`differ`]'s.
+    #[target_feature(enable = "sse2")]
+    unsafe fn blocks_16(a: *const u8, b: *const u8, n: usize) -> bool {
+        let mut at = 0;
+        while at < n {
+            let mut any = _mm_setzero_si128();
+            for k in at..n.min(at + 8) {
+                // SAFETY: block `k`, inside both.
+                let (x, y) =
+                    unsafe { (_mm_loadu_si128(a.add(k * 16).cast::<__m128i>()), _mm_loadu_si128(b.add(k * 16).cast::<__m128i>())) };
+                any = _mm_or_si128(any, _mm_xor_si128(x, y));
+            }
+            if _mm_movemask_epi8(_mm_cmpeq_epi8(any, _mm_setzero_si128())) != 0xFFFF {
+                return true;
+            }
+            at += 8;
+        }
+        false
     }
+    let done = if wide() {
+        // SAFETY: the caller's; the processor has AVX2.
+        if unsafe { blocks(a, b, len / 32) } {
+            return true;
+        }
+        len / 32 * 32
+    } else {
+        // SAFETY: the caller's.
+        if unsafe { blocks_16(a, b, len / 16) } {
+            return true;
+        }
+        len / 16 * 16
+    };
     // SAFETY: the bytes behind the blocks.
-    (len / 32 * 32..len).any(|i| unsafe { a.add(i).read_volatile() != b.add(i).read_volatile() })
+    (done..len).any(|i| unsafe { a.add(i).read_volatile() != b.add(i).read_volatile() })
 }
 
 /// Puts `now` at `dst` where it differs from `was`, whole dwords (as `dst`
@@ -355,7 +602,7 @@ pub(crate) unsafe fn put_changed(dst: *mut u8, was: &[u8], now: &[u8]) -> bool {
     if blocks > 0 {
         // SAFETY: the two slices hold the blocks; the destination's faults
         // leave through the failing exit.
-        all &= unsafe { victory_safe_put(dst.add(head), was[head..].as_ptr(), now[head..].as_ptr(), blocks) != 0 };
+        all &= unsafe { put_blocks(dst.add(head), was[head..].as_ptr(), now[head..].as_ptr(), blocks) != 0 };
     }
     let single = |from: usize, to: usize| {
         let mut all = true;
@@ -404,20 +651,16 @@ pub(crate) unsafe fn copy(dst: *mut u8, src: *const u8, len: usize) -> bool {
 /// For the fault handler: where a fault at instruction `at` is to go on, if
 /// it is [`copy`]'s.
 pub(crate) fn failing_exit(at: usize) -> Option<usize> {
-    let (from, to) = (victory_safe_copy_at as *const () as usize, victory_safe_copy_after as *const () as usize);
-    if (from..to).contains(&at) {
-        return Some(victory_safe_copy_failed as *const () as usize);
-    }
-    let (from, to) = (victory_safe_put_at as *const () as usize, victory_safe_put_after as *const () as usize);
-    if (from..to).contains(&at) {
-        return Some(victory_safe_put_failed as *const () as usize);
-    }
-    let (from, to) = (victory_safe_changed_at as *const () as usize, victory_safe_changed_after as *const () as usize);
-    if (from..to).contains(&at) {
-        return Some(victory_safe_changed_failed as *const () as usize);
-    }
-    let (from, to) = (victory_safe_merge_at as *const () as usize, victory_safe_merge_after as *const () as usize);
-    (from..to).contains(&at).then_some(victory_safe_merge_failed as *const () as usize)
+    let ranges: [(unsafe extern "system" fn(), unsafe extern "system" fn(), unsafe extern "system" fn()); 7] = [
+        (victory_safe_copy_at, victory_safe_copy_after, victory_safe_copy_failed),
+        (victory_safe_put_at, victory_safe_put_after, victory_safe_put_failed),
+        (victory_safe_changed_at, victory_safe_changed_after, victory_safe_changed_failed),
+        (victory_safe_merge_at, victory_safe_merge_after, victory_safe_merge_failed),
+        (victory_safe_put_x_at, victory_safe_put_x_after, victory_safe_put_x_failed),
+        (victory_safe_changed_x_at, victory_safe_changed_x_after, victory_safe_changed_x_failed),
+        (victory_safe_merge_x_at, victory_safe_merge_x_after, victory_safe_merge_x_failed),
+    ];
+    ranges.into_iter().find_map(|(from, to, failed)| ((from as usize..to as usize).contains(&at)).then_some(failed as usize))
 }
 
 #[cfg(test)]
